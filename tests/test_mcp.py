@@ -1273,3 +1273,76 @@ def test_mcp_nb_create_demo_template(tmp_path):
     content = nb.read_text()
     assert "## Visualization" in content
     assert "## Summary" in content
+
+
+# ---------------------------------------------------------------------------
+# compute library discovery from code/lib/ (no codio)
+# ---------------------------------------------------------------------------
+
+def _add_lib(root: Path, name: str, layout: str = "bare") -> None:
+    lib = root / "code" / "lib" / name
+    if layout == "bare":
+        pkg = lib
+    elif layout == "src":
+        pkg = lib / "src" / name.replace("-", "_")
+    else:
+        pkg = lib / name.replace("-", "_")
+    pkg.mkdir(parents=True, exist_ok=True)
+    (pkg / "__init__.py").write_text("")
+
+
+def test_mcp_nb_create_imports_compute_lib(tmp_path):
+    from pipeio.mcp import mcp_nb_create
+
+    _scaffold_project(tmp_path)
+    _add_lib(tmp_path, "cogpy")
+    result = mcp_nb_create(tmp_path, flow="denoise", name="explore_lib", kind="explore")
+    assert "error" not in result
+    nb = (tmp_path / "code" / "pipelines" / "denoise" / "notebooks"
+          / "explore" / ".src" / "explore_lib.py")
+    assert "import cogpy" in nb.read_text()
+
+
+def test_mcp_nb_create_marimo_imports_compute_lib(tmp_path):
+    from pipeio.mcp import mcp_nb_create
+
+    _scaffold_project(tmp_path)
+    _add_lib(tmp_path, "cogpy")
+    result = mcp_nb_create(tmp_path, flow="denoise", name="live_lib", kind="interactive")
+    assert "error" not in result
+    nb = (tmp_path / "code" / "pipelines" / "denoise" / "notebooks"
+          / "explore" / "live_lib.py")
+    assert "import cogpy" in nb.read_text()
+
+
+def test_mcp_script_create_imports_compute_lib(tmp_path):
+    from pipeio.mcp import mcp_script_create
+
+    _scaffold_mod_context_project(tmp_path)
+    _add_lib(tmp_path, "my-lib", layout="src")
+    result = mcp_script_create(tmp_path, flow="denoise", mod="filter",
+                               script_name="filter_lib")
+    assert "error" not in result
+    assert result["compute_library"] == "my_lib"
+    script = tmp_path / "code" / "pipelines" / "denoise" / "scripts" / "filter_lib.py"
+    assert "import my_lib" in script.read_text()
+
+
+def test_mcp_script_create_no_lib_no_import(tmp_path):
+    from pipeio.mcp import mcp_script_create
+
+    _scaffold_mod_context_project(tmp_path)
+    result = mcp_script_create(tmp_path, flow="denoise", mod="filter",
+                               script_name="filter_nolib")
+    assert result["compute_library"] is None
+
+
+def test_discover_compute_lib_layouts(tmp_path):
+    from pipeio.mcp import _discover_compute_lib
+
+    assert _discover_compute_lib(tmp_path) == ""
+    _add_lib(tmp_path, "repo", layout="flat")
+    assert _discover_compute_lib(tmp_path) == "repo"
+    # Several libraries: ambiguous, so no import is guessed
+    _add_lib(tmp_path, "other")
+    assert _discover_compute_lib(tmp_path) == ""

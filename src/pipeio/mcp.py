@@ -1936,6 +1936,55 @@ def _nb_template(
     return L
 
 
+
+def _lib_module_name(lib_dir: Path) -> str:
+    """Return the importable module name of one ``code/lib/<name>/`` checkout.
+
+    Handles a bare package (``code/lib/<pkg>/__init__.py``), a src layout
+    (``code/lib/<name>/src/<pkg>/``) and a flat repo layout
+    (``code/lib/<name>/<pkg>/``).  Falls back to the directory name.
+    Returns ``""`` when no valid identifier can be found.
+    """
+    if (lib_dir / "__init__.py").is_file():
+        return lib_dir.name if lib_dir.name.isidentifier() else ""
+    for base in (lib_dir / "src", lib_dir):
+        if not base.is_dir():
+            continue
+        pkgs = sorted(
+            d.name for d in base.iterdir()
+            if d.is_dir() and d.name.isidentifier()
+            and not d.name.startswith(("_", "."))
+            and d.name not in {"tests", "test", "docs", "examples"}
+            and (d / "__init__.py").is_file()
+        )
+        if len(pkgs) == 1:
+            return pkgs[0]
+        if lib_dir.name.replace("-", "_") in pkgs:
+            return lib_dir.name.replace("-", "_")
+    name = lib_dir.name.replace("-", "_")
+    return name if name.isidentifier() else ""
+
+
+def _discover_compute_lib(root: Path) -> str:
+    """Find the project's core compute library by scanning ``code/lib/*/``.
+
+    This is the same set ``projio sync`` registers in codio as
+    ``role=core``, read straight from disk so it works without codio.
+    Returns the module name when the project has exactly one library;
+    with none or several it returns ``""`` (no guess on which to import).
+    """
+    lib_root = root / "code" / "lib"
+    if not lib_root.is_dir():
+        return ""
+    names = []
+    for d in sorted(lib_root.iterdir()):
+        if not d.is_dir() or d.name.startswith((".", "_")):
+            continue
+        mod = _lib_module_name(d)
+        if mod:
+            names.append(mod)
+    return names[0] if len(names) == 1 else ""
+
 def mcp_nb_create(
     root: Path,
     flow: str,
@@ -2033,18 +2082,8 @@ def mcp_nb_create(
             except Exception:
                 pass
 
-    # Discover project compute library via codio (if available)
-    compute_lib: str = ""
-    try:
-        from codio import load_config as codio_load_config  # type: ignore[import]
-        from codio import Registry as CodioRegistry  # type: ignore[import]
-        codio_cfg = codio_load_config(root)
-        codio_reg = CodioRegistry.load(codio_cfg)
-        internals = [lib for lib in codio_reg.list() if lib.kind == "internal"]
-        if internals:
-            compute_lib = internals[0].runtime_import or internals[0].name
-    except Exception:
-        pass
+    # Discover the project compute library from code/lib/ (no codio needed)
+    compute_lib = _discover_compute_lib(root)
 
     # Compute relative config path from notebook dir
     rel_cfg_str = ""
@@ -4625,18 +4664,8 @@ def mcp_script_create(
     if script_path.exists():
         return {"error": f"Script already exists: {script_path.relative_to(root)}"}
 
-    # Discover compute library via codio
-    compute_lib = ""
-    try:
-        from codio import load_config as codio_load_config  # type: ignore[import]
-        from codio import Registry as CodioRegistry  # type: ignore[import]
-        codio_cfg = codio_load_config(root)
-        codio_reg = CodioRegistry.load(codio_cfg)
-        internals = [lib for lib in codio_reg.list() if lib.kind == "internal"]
-        if internals:
-            compute_lib = internals[0].runtime_import or internals[0].name
-    except Exception:
-        pass
+    # Discover the project compute library from code/lib/ (no codio needed)
+    compute_lib = _discover_compute_lib(root)
 
     has_io = bool(inputs or outputs or params_spec)
     desc_text = description or f"Script for mod {mod}: {script_name}"
